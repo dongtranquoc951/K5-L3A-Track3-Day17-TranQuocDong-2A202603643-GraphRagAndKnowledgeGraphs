@@ -171,10 +171,12 @@ def _bedrock(model: str, system: str, prompt: str, max_tokens: int) -> tuple[str
 def _openai(model: str, system: str, prompt: str, max_tokens: int) -> tuple[str, int, int]:
     from openai import OpenAI
 
-    client = OpenAI(base_url=os.getenv("OPENAI_BASE_URL") or None)
+    client = OpenAI(base_url=os.getenv("OPENAI_BASE_URL") or None, timeout=90.0)
     resp = client.chat.completions.create(
         # Newer OpenAI models take max_completion_tokens and reject a custom temperature.
-        model=model, max_completion_tokens=max_tokens,
+        # Thinking/reasoning tokens can count against max_completion_tokens, so apply THINKING_FLOOR
+        # like _anthropic/_bedrock to avoid cutting off short-cap responses (e.g. judge=200-300).
+        model=model, max_completion_tokens=max(max_tokens, THINKING_FLOOR),
         messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}])
     u = resp.usage
     return resp.choices[0].message.content or "", u.prompt_tokens, u.completion_tokens
@@ -248,14 +250,15 @@ def chat(prompt: str, system: str = "You are a helpful assistant.", tier: str = 
 
     fn = _PROVIDERS[provider]
     t0 = time.time()
-    for attempt in range(4):
+    for attempt in range(6):
         try:
             text, tin, tout = fn(model, system, prompt, max_tokens)
             break
         except Exception as exc:  # retry transient errors with backoff
-            if attempt == 3 or provider == "stub":
+            if attempt == 5 or provider == "stub":
                 raise
-            wait = 2 ** attempt * 3
+            is_429 = "429" in str(exc) or "RateLimit" in type(exc).__name__
+            wait = min(45, (2 ** attempt) * (5 if is_429 else 3))
             print(f"  [llm] {type(exc).__name__}: {str(exc)[:120]} -> retry in {wait}s")
             time.sleep(wait)
     sec = time.time() - t0
@@ -265,7 +268,7 @@ def chat(prompt: str, system: str = "You are a helpful assistant.", tier: str = 
     u.output_tokens += tout
     u.by_tier[tier][0] += tin
     u.by_tier[tier][1] += tout
-    if provider != "stub":
+    if provider != "stub" and text:
         row = {"key": key, "text": text, "in": tin, "out": tout, "sec": round(sec, 2)}
         with _lock:
             cache[key] = row

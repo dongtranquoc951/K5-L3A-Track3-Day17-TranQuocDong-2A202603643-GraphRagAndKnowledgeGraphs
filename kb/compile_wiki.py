@@ -87,7 +87,24 @@ def page_notes(page: dict) -> dict:
     ['getting-started']) and facts (list of str) for one page. Use the fast tier.
     Send the page as 'Title / slug / section / markdown (first ~6000 chars)' plus the topic list."""
     # Part 4 — TODO: prompt the fast model with NOTES_SYSTEM, parse JSON, validate topics
-    raise NotImplementedError("TODO(Part 4): prompt the fast model with NOTES_SYSTEM, parse JSON, validate topics")
+    topic_list = "\n".join(f"- {k}: {v}" for k, v in TOPICS.items())
+    prompt = (
+        f"Available topic ids:\n{topic_list}\n\n"
+        f"Title: {page['title']}\n"
+        f"Slug: {page['slug']}\n"
+        f"Section: {page.get('section', '')}\n\n"
+        f"{page['markdown'][:6000]}"
+    )
+    resp = llm.chat(prompt, system=NOTES_SYSTEM, tier="fast", max_tokens=1000)
+    raw = llm.parse_json(resp, default={})
+    if not isinstance(raw, dict):
+        raw = {}
+    summary = str(raw.get("summary") or page["title"]).strip()
+    topics = [t for t in (raw.get("topics") or []) if isinstance(t, str) and t in TOPICS][:3]
+    if not topics:
+        topics = ["examples"] if page.get("section") == "examples" else ["getting-started"]
+    facts = [str(f).strip() for f in (raw.get("facts") or []) if str(f).strip()]
+    return {"summary": summary, "topics": topics, "facts": facts}
 
 
 def enrich(pages: list[dict]) -> dict[str, dict]:
@@ -116,7 +133,27 @@ def find_near_duplicates(pages: list[dict], threshold: float = 0.5) -> dict[str,
     to keep it fast. Never map a canonical page to something else.
     """
     # Part 4 — TODO: pairwise Jaccard on shingles across sections
-    raise NotImplementedError("TODO(Part 4): pairwise Jaccard on shingles across sections")
+    ordered = sorted(pages, key=lambda p: p["slug"])
+    sh_map = {p["slug"]: shingles(p["markdown"]) for p in ordered}
+    dup: dict[str, str] = {}
+    for i, pa in enumerate(ordered):
+        sa = pa["slug"]
+        if sa in dup:
+            continue
+        sha = sh_map[sa]
+        if not sha:
+            continue
+        for pb in ordered[i + 1:]:
+            sb = pb["slug"]
+            if sb in dup or pa.get("section") == pb.get("section"):
+                continue
+            shb = sh_map[sb]
+            if not shb:
+                continue
+            union = len(sha | shb)
+            if union and len(sha & shb) / union >= threshold:
+                dup[sb] = sa
+    return dup
 
 
 # ------------------------------------------------------------------ 3. compile
@@ -128,7 +165,16 @@ def compile_topic(topic: str, member_facts: list[tuple[str, str]], related_facts
     topic; they are what lets the compiler notice cross-page conflicts. duplicates: [(dup, canonical)].
     """
     # Part 4 — TODO: format the facts by source, call the strong model
-    raise NotImplementedError("TODO(Part 4): format the facts by source, call the strong model")
+    mem_text = "\n".join(f"[{slug}] {fact}" for slug, fact in member_facts) or "(none)"
+    rel_text = "\n".join(f"[{slug}] {fact}" for slug, fact in related_facts) or "(none)"
+    dup_text = "\n".join(f"- {d} (near-duplicate of {c})" for d, c in duplicates) or "(none)"
+    prompt = (
+        f"Topic: {topic} — {TOPICS.get(topic, topic)}\n\n"
+        f"Member facts:\n{mem_text}\n\n"
+        f"Related facts from other pages:\n{rel_text}\n\n"
+        f"Near-duplicates:\n{dup_text}"
+    )
+    return llm.chat(prompt, system=COMPILE_SYSTEM, tier="strong", max_tokens=2000).strip()
 
 
 def build(limit: int | None = None) -> dict:
