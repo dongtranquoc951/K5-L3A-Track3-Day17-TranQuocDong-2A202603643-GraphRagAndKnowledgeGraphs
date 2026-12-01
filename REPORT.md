@@ -1,6 +1,6 @@
 # Báo cáo Lab Day 17 — Agent Knowledge Base
 
-**Họ tên:** Tran Quoc Dong · **MSSV:** 2A202603643 · **Provider / model:** `LLM_PROVIDER=openai`, `MODEL_STRONG=gemini-3.5-flash-lite`, `MODEL_FAST=gemini-3.1-flash-lite-preview`
+**Họ tên:** Trần Quốc Đông · **MSSV:** 2A202603643 · **Provider / model:** `LLM_PROVIDER=openai`, `MODEL_STRONG=gemini-3.5-flash-lite`, `MODEL_FAST=gemini-3.1-flash-lite-preview`
 
 ## 0. Đọc repo (mục 0.1)
 
